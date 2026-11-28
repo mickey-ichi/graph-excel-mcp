@@ -16,6 +16,8 @@ store.set("ge.client", clientId);
 let token = store.get("ge.token");
 let paused = false;
 let workbook = { name: "", url: "" };
+let step = ""; // last step an operation reached, reported when Excel never answers
+const OP_TIMEOUT_MS = 40_000;
 
 function setState(text, kind) {
   $("state").textContent = text;
@@ -140,6 +142,9 @@ const OPS = {
           applyCfFormat(cf.preset.format, a.format);
           break;
       }
+      step = "conditionalFormats.add sync";
+      await ctx.sync();
+      step = "read back";
       cf.load("id,type,priority");
       await ctx.sync();
       return { id: cf.id, type: cf.type, priority: cf.priority };
@@ -225,7 +230,12 @@ async function runCommand(cmd) {
   try {
     if (!fn) throw new Error(`unknown operation ${cmd.op}`);
     if (paused) throw new Error("paused by the user in the task pane");
-    const result = await fn(cmd.args || {});
+    step = "start";
+    let timer;
+    const result = await Promise.race([
+      fn(cmd.args || {}),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`Excel did not finish ${cmd.op} within ${OP_TIMEOUT_MS / 1000}s (stuck at: ${step})`)), OP_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(timer));
     body = { id: cmd.id, ok: true, result };
     log(`${cmd.op} ${cmd.args && cmd.args.range ? `${cmd.args.sheet}!${cmd.args.range}` : (cmd.args && cmd.args.sheet) || ""} ✓`);
   } catch (e) {
