@@ -588,6 +588,7 @@ export interface FormatArgs {
   fontSize?: number;
   wrapText?: boolean;
   horizontalAlignment?: "General" | "Left" | "Center" | "Right" | "Justify";
+  verticalAlignment?: "Top" | "Center" | "Bottom" | "Justify" | "Distributed";
   numberFormat?: string;
   send?: boolean;
 }
@@ -611,9 +612,13 @@ export function formatPatch(a: Omit<FormatArgs, "file" | "sheet" | "ranges" | "s
     if (!["General", "Left", "Center", "Right", "Justify"].includes(a.horizontalAlignment)) throw new Error("horizontalAlignment must be General, Left, Center, Right or Justify");
     format.horizontalAlignment = a.horizontalAlignment;
   }
+  if (a.verticalAlignment !== undefined) {
+    if (!["Top", "Center", "Bottom", "Justify", "Distributed"].includes(a.verticalAlignment)) throw new Error("verticalAlignment must be Top, Center, Bottom, Justify or Distributed");
+    format.verticalAlignment = a.verticalAlignment;
+  }
   const numberFormat = a.numberFormat === undefined ? undefined : String(a.numberFormat);
   if (!Object.keys(font).length && !Object.keys(format).length && numberFormat === undefined)
-    throw new Error("Nothing to change: pass bold, italic, fontColor, fontSize, wrapText, horizontalAlignment or numberFormat");
+    throw new Error("Nothing to change: pass bold, italic, fontColor, fontSize, wrapText, horizontalAlignment, verticalAlignment or numberFormat");
   return { font, format, numberFormat };
 }
 
@@ -710,4 +715,401 @@ export async function find({ file, text, sheet, regex = false, matchCase = false
     hits.push(...findInGrid(names[k], origin, r.body.values, test, max - hits.length));
   });
   return { text: q, hits, truncated: hits.length >= max, ...(skipped.length ? { unreadableSheets: skipped } : {}) };
+}
+
+// ---------- layout (0.6) ----------
+
+/** Whole columns ("B", "C:E") or whole rows ("5", "1:18"). Exported for tests. */
+export interface Span {
+  kind: "columns" | "rows";
+  address: string;
+  from: number;
+  to: number;
+}
+
+export function parseSpan(s: unknown, kind: "columns" | "rows"): Span {
+  const a = String(s ?? "").trim().toUpperCase().replace(/\$/g, "");
+  const re = kind === "columns" ? /^([A-Z]{1,3})(?::([A-Z]{1,3}))?$/ : /^([1-9][0-9]{0,6})(?::([1-9][0-9]{0,6}))?$/;
+  const m = a.match(re);
+  if (!m) throw new Error(kind === "columns" ? `Invalid columns "${s}" (use "B" or "C:E")` : `Invalid rows "${s}" (use "5" or "1:18")`);
+  const n = (x: string) => (kind === "columns" ? colNum(x) : Number(x));
+  const from = n(m[1]), to = m[2] ? n(m[2]) : from;
+  if (to < from) throw new Error(`Invalid ${kind} "${s}" (first ${kind === "columns" ? "column" : "row"} first)`);
+  const name = (x: number) => (kind === "columns" ? colName(x) : String(x));
+  return { kind, address: `${name(from)}:${name(to)}`, from, to };
+}
+
+// Excel column width in characters (as shown in Excel's Column Width dialog, Calibri 11) <-> points (what Graph uses).
+export const charsToPt = (chars: number) => Math.round((chars * 7 + 5) * 0.75 * 100) / 100;
+export const ptToChars = (pt: number) => Math.max(0, Math.round(((pt / 0.75 - 5) / 7) * 100) / 100);
+
+export interface ColumnLayout {
+  columns: string;
+  width?: number;
+  widthPt?: number;
+  autofit?: boolean;
+  hidden?: boolean;
+}
+export interface RowLayout {
+  rows: string;
+  height?: number;
+  autofit?: boolean;
+  hidden?: boolean;
+}
+
+/** Validates the layout arguments and returns the planned changes per span. Exported for tests. */
+export function layoutPlan(columns: ColumnLayout[] = [], rows: RowLayout[] = []) {
+  if (!columns.length && !rows.length) throw new Error("Nothing to change: pass columns and/or rows");
+  const cols = columns.map((c) => {
+    const span = parseSpan(c.columns, "columns");
+    if (c.width !== undefined && c.widthPt !== undefined) throw new Error(`${span.address}: pass width (characters) or widthPt, not both`);
+    if (c.width !== undefined && !(Number(c.width) >= 0 && Number(c.width) <= 255)) throw new Error(`${span.address}: width must be 0..255 characters`);
+    if (c.widthPt !== undefined && !(Number(c.widthPt) >= 0 && Number(c.widthPt) <= 1800)) throw new Error(`${span.address}: widthPt must be 0..1800`);
+    const pt = c.width !== undefined ? charsToPt(Number(c.width)) : c.widthPt !== undefined ? Number(c.widthPt) : undefined;
+    if (pt !== undefined && c.autofit) throw new Error(`${span.address}: pass a width or autofit, not both`);
+    if (pt === undefined && !c.autofit && c.hidden === undefined) throw new Error(`${span.address}: pass width, widthPt, autofit or hidden`);
+    return { span, widthPt: pt, autofit: Boolean(c.autofit), hidden: c.hidden === undefined ? undefined : Boolean(c.hidden) };
+  });
+  const rws = rows.map((r) => {
+    const span = parseSpan(r.rows, "rows");
+    if (r.height !== undefined && !(Number(r.height) >= 0 && Number(r.height) <= 409)) throw new Error(`${span.address}: height must be 0..409 points`);
+    if (r.height !== undefined && r.autofit) throw new Error(`${span.address}: pass height or autofit, not both`);
+    if (r.height === undefined && !r.autofit && r.hidden === undefined) throw new Error(`${span.address}: pass height, autofit or hidden`);
+    return { span, height: r.height === undefined ? undefined : Number(r.height), autofit: Boolean(r.autofit), hidden: r.hidden === undefined ? undefined : Boolean(r.hidden) };
+  });
+  return { cols, rows: rws };
+}
+
+export async function setLayout({ file, sheet, columns, rows, send = false }: { file: string; sheet: string; columns?: ColumnLayout[]; rows?: RowLayout[]; send?: boolean }) {
+  const plan = layoutPlan(columns ?? [], rows ?? []);
+  const wbx = await open(file);
+  const spans = [...plan.cols.map((c) => c.span), ...plan.rows.map((r) => r.span)];
+  const read = async () => {
+    const res = await wbx.batch(
+      spans.flatMap((s) => [
+        { method: "GET", url: `${wbx.rangeUrl(sheet, s.address)}/format?$select=columnWidth,rowHeight` },
+        { method: "GET", url: `${wbx.rangeUrl(sheet, s.address)}?$select=columnHidden,rowHidden` },
+      ]),
+    );
+    return spans.map((s, k) => {
+      const f = wbx.ok(res[2 * k], `read format ${s.address}`), h = wbx.ok(res[2 * k + 1], `read ${s.address}`);
+      return s.kind === "columns"
+        ? { widthPt: f.columnWidth ?? null, width: f.columnWidth == null ? null : ptToChars(f.columnWidth), hidden: h.columnHidden ?? null }
+        : { height: f.rowHeight ?? null, hidden: h.rowHidden ?? null };
+    });
+  };
+  const before = await read();
+  const describe = (now: any[]) => [
+    ...plan.cols.map((c, k) => ({
+      columns: c.span.address,
+      now: now[k],
+      to: { ...(c.widthPt !== undefined ? { widthPt: c.widthPt, width: ptToChars(c.widthPt) } : {}), ...(c.autofit ? { autofit: true } : {}), ...(c.hidden !== undefined ? { hidden: c.hidden } : {}) },
+    })),
+    ...plan.rows.map((r, k) => ({
+      rows: r.span.address,
+      now: now[plan.cols.length + k],
+      to: { ...(r.height !== undefined ? { height: r.height } : {}), ...(r.autofit ? { autofit: true } : {}), ...(r.hidden !== undefined ? { hidden: r.hidden } : {}) },
+    })),
+  ];
+  if (!send) return { dryRun: true, sheet, changes: describe(before), note: DRY_NOTE };
+  // Order matters: widths and visibility first, then fixed heights, then autofit (row autofit depends on column widths).
+  const fmt = (s: Span, body: unknown): BatchRequest => ({ method: "PATCH", url: `${wbx.rangeUrl(sheet, s.address)}/format`, body });
+  const steps: BatchRequest[][] = [
+    [
+      ...plan.cols.flatMap((c) => [
+        ...(c.widthPt !== undefined ? [fmt(c.span, { columnWidth: c.widthPt })] : []),
+        ...(c.hidden !== undefined ? [fmt(c.span, { columnHidden: c.hidden })] : []),
+      ]),
+      ...plan.rows.flatMap((r) => [
+        ...(r.height !== undefined ? [fmt(r.span, { rowHeight: r.height })] : []),
+        ...(r.hidden !== undefined ? [fmt(r.span, { rowHidden: r.hidden })] : []),
+      ]),
+    ],
+    plan.cols.filter((c) => c.autofit).map((c) => ({ method: "POST", url: `${wbx.rangeUrl(sheet, c.span.address)}/format/autofitColumns`, body: {} })),
+    plan.rows.filter((r) => r.autofit).map((r) => ({ method: "POST", url: `${wbx.rangeUrl(sheet, r.span.address)}/format/autofitRows`, body: {} })),
+  ];
+  const errors: string[] = [];
+  for (const step of steps.filter((s) => s.length)) {
+    const res = await wbx.batch(step);
+    res.forEach((r, k) => r.status >= 400 && errors.push(`${step[k].url.replace(/^.*range/, "range")}: ${r.status} ${JSON.stringify(r.body?.error?.message ?? r.body).slice(0, 160)}`));
+  }
+  const after = await read();
+  const changes = describe(after).map((c: any, k) => {
+    const want = c.to, got = after[k];
+    const close = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 0.5;
+    const ok =
+      (want.widthPt === undefined || close(got.widthPt, want.widthPt)) &&
+      (want.height === undefined || close(got.height, want.height)) &&
+      (want.hidden === undefined || got.hidden === want.hidden);
+    return { ...c, status: ok ? "applied-verified" : "mismatch" };
+  });
+  return { dryRun: false, sheet, changes, ...(errors.length ? { errors } : {}) };
+}
+
+// ---------- merge ----------
+
+/** Groups for merging a single column/row of cells: a value starts a group; equal values and blanks below extend it.
+ * Returns [startIndex, endIndex] pairs (inclusive) of groups longer than one cell. Exported for tests. */
+export function mergeGroups(values: Cell[]): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let start = -1, cur: string | null = null;
+  const close = (end: number) => start >= 0 && end > start && out.push([start, end]);
+  values.forEach((v, i) => {
+    const s = normEol(v).trim();
+    if (s === "" || s === cur) return;
+    close(i - 1);
+    start = i;
+    cur = s;
+  });
+  close(values.length - 1);
+  return out;
+}
+
+/** Cells (other than the one Excel keeps) whose content a merge would drop. Equal copies of the kept value are fine.
+ * across=true merges each row on its own (keeps column 1 of each row). Exported for tests. */
+export function mergeLoss(rg: Range, grid: Grid, across = false): Array<{ address: string; value: string }> {
+  const lost: Array<{ address: string; value: string }> = [];
+  grid.forEach((row, i) =>
+    row.forEach((v, j) => {
+      if (i === 0 && j === 0) return;
+      if (across && j === 0) return;
+      const kept = across ? row[0] : grid[0][0];
+      const s = normEol(v).trim();
+      if (s !== "" && s !== normEol(kept).trim()) lost.push({ address: cellAddr(rg, i, j), value: preview(v, 60) });
+    }),
+  );
+  return lost;
+}
+
+export async function mergeCells({
+  file,
+  sheet,
+  ranges,
+  groupBy,
+  across = false,
+  unmerge = false,
+  send = false,
+}: {
+  file: string;
+  sheet: string;
+  ranges?: string[];
+  groupBy?: string;
+  across?: boolean;
+  unmerge?: boolean;
+  send?: boolean;
+}) {
+  if (Boolean(ranges?.length) === Boolean(groupBy)) throw new Error("Pass either ranges or groupBy (one column or row range, e.g. B3:B18)");
+  if (unmerge && groupBy) throw new Error("unmerge takes ranges, not groupBy");
+  const wbx = await open(file);
+  let rgs: Range[];
+  let groups: Array<{ range: string; value: string }> | undefined;
+  if (groupBy) {
+    const g = parseRange(groupBy);
+    if (g.rows > 1 && g.cols > 1) throw new Error("groupBy must be a single column (B3:B18) or a single row (C2:H2)");
+    const [vals] = await readValues(wbx, sheet, [g]);
+    const line = g.cols === 1 ? vals.map((r) => r[0]) : vals[0];
+    const at = (k: number) => (g.cols === 1 ? cellAddr(g, k, 0) : cellAddr(g, 0, k));
+    groups = mergeGroups(line).map(([a, b]) => ({ range: `${at(a)}:${at(b)}`, value: preview(line[a], 60) }));
+    rgs = groups.map((x) => parseRange(x.range));
+    if (!rgs.length) return { dryRun: !send, sheet, groups: [], note: "No group spans more than one cell — nothing to merge." };
+  } else rgs = ranges!.map(parseRange);
+  const current = await readValues(wbx, sheet, rgs);
+  const plan = rgs.map((r, k) => ({ range: r.address, ...(unmerge ? {} : { keeps: preview(current[k][0][0], 60), wouldLose: mergeLoss(r, current[k], across) }) }));
+  const blocked = plan.filter((p) => p.wouldLose?.length);
+  if (blocked.length)
+    return {
+      dryRun: !send,
+      written: false,
+      sheet,
+      ranges: plan,
+      note: "Refused: merging keeps only the top-left value, so these ranges would lose data. Move or clear those cells first, or merge smaller ranges.",
+    };
+  const action = unmerge ? "unmerge" : across ? "merge across (row by row)" : "merge";
+  if (!send) return { dryRun: true, sheet, action, ...(groups ? { groups } : {}), ranges: plan, note: DRY_NOTE };
+  const res = await wbx.batch(rgs.map((r) => ({ method: "POST", url: `${wbx.rangeUrl(sheet, r.address)}/${unmerge ? "unmerge" : "merge"}`, body: unmerge ? {} : { across } })));
+  // Graph can't read merged areas back; check what it can: the kept value is intact.
+  const after = unmerge ? [] : await readValues(wbx, sheet, rgs);
+  return {
+    dryRun: false,
+    sheet,
+    action,
+    ranges: rgs.map((r, k) => ({
+      range: r.address,
+      status:
+        res[k].status >= 400
+          ? `error ${res[k].status} ${JSON.stringify(res[k].body?.error?.message ?? "").slice(0, 160)}`
+          : unmerge
+            ? "unmerged"
+            : normEol(after[k][0][0]) === normEol(current[k][0][0])
+              ? "merged (value kept)"
+              : "mismatch",
+    })),
+    note: "Graph cannot read merged areas back, so the merge itself is confirmed by the request status, and the kept value by a read-back.",
+  };
+}
+
+// ---------- borders ----------
+
+export const BORDER_SIDES = ["EdgeTop", "EdgeBottom", "EdgeLeft", "EdgeRight", "InsideVertical", "InsideHorizontal", "DiagonalDown", "DiagonalUp"] as const;
+const BORDER_STYLES = ["Continuous", "Dash", "DashDot", "DashDotDot", "Dot", "Double", "SlantDashDot", "None"];
+const BORDER_WEIGHTS = ["Hairline", "Thin", "Medium", "Thick"];
+
+/** Validated border patch + sides. Exported for tests. */
+export function borderPlan({ sides, style = "Continuous", weight = "Thin", color = "#000000" }: { sides?: string[]; style?: string; weight?: string; color?: string }) {
+  const s = sides?.length ? sides : BORDER_SIDES.slice(0, 6);
+  const bad = s.filter((x) => !(BORDER_SIDES as readonly string[]).includes(x));
+  if (bad.length) throw new Error(`Unknown sides: ${bad.join(", ")} (use ${BORDER_SIDES.join(", ")})`);
+  if (!BORDER_STYLES.includes(style)) throw new Error(`style must be one of ${BORDER_STYLES.join(", ")}`);
+  if (!BORDER_WEIGHTS.includes(weight)) throw new Error(`weight must be one of ${BORDER_WEIGHTS.join(", ")}`);
+  if (!/^#[0-9A-Fa-f]{6}$/.test(String(color))) throw new Error('color must be like "#000000"');
+  const patch = style === "None" ? { style } : { style, weight, color: color.toUpperCase() };
+  return { sides: [...new Set(s)], patch };
+}
+
+export async function setBorders({ file, sheet, ranges, sides, style, weight, color, send = false }: { file: string; sheet: string; ranges: string[]; sides?: string[]; style?: string; weight?: string; color?: string; send?: boolean }) {
+  if (!Array.isArray(ranges) || !ranges.length) throw new Error("ranges must be a non-empty array of contiguous ranges");
+  const rgs = ranges.map(parseRange);
+  const plan = borderPlan({ sides, style, weight, color });
+  const wbx = await open(file);
+  const read = async () =>
+    (await wbx.batch(rgs.map((r) => ({ method: "GET", url: `${wbx.rangeUrl(sheet, r.address)}/format/borders` })))).map((res, k) => {
+      const all = wbx.ok(res, `read borders ${rgs[k].address}`).value as Array<{ sideIndex: string; style: string; weight: string; color: string }>;
+      return Object.fromEntries(all.filter((b) => plan.sides.includes(b.sideIndex)).map((b) => [b.sideIndex, b.style === "None" ? "None" : `${b.style} ${b.weight} ${b.color}`]));
+    });
+  const before = await read();
+  const want = plan.patch.style === "None" ? "None" : `${plan.patch.style} ${(plan.patch as any).weight} ${(plan.patch as any).color}`;
+  if (!send) return { dryRun: true, sheet, ranges: rgs.map((r, k) => ({ range: r.address, now: before[k] })), to: Object.fromEntries(plan.sides.map((s) => [s, want])), note: DRY_NOTE };
+  const res = await wbx.batch(rgs.flatMap((r) => plan.sides.map((s) => ({ method: "PATCH", url: `${wbx.rangeUrl(sheet, r.address)}/format/borders/${s}`, body: plan.patch }))));
+  const errors = res.filter((r) => r.status >= 400).map((r) => JSON.stringify(r.body?.error?.message ?? r.body).slice(0, 160));
+  const after = await read();
+  return {
+    dryRun: false,
+    sheet,
+    ranges: rgs.map((r, k) => {
+      // Inside borders of a single row/column don't exist; Excel reports them unchanged.
+      const relevant = plan.sides.filter((s) => !(s === "InsideHorizontal" && r.rows === 1) && !(s === "InsideVertical" && r.cols === 1));
+      const ok = relevant.every((s) => String(after[k][s]).toUpperCase() === want.toUpperCase());
+      return { range: r.address, status: errors.length ? "error" : ok ? "applied-verified" : "mismatch", now: after[k] };
+    }),
+    ...(errors.length ? { errors } : {}),
+  };
+}
+
+// ---------- delete / clear / insert columns ----------
+
+/** Content fingerprint of a block, used as the `expected` guard for destructive operations. */
+const gridHash = (g: Grid) => `sha256:${hash(JSON.stringify(g.map((r) => r.map((v) => normEol(v)))))}`;
+
+/** Rows or columns intersected with the used range, so a dry run shows only what holds data. */
+function spanBlock(span: Span, used: Range | null): Range | null {
+  if (!used) return null;
+  const ur2 = used.r1 + used.rows - 1, uc2 = used.c1 + used.cols - 1;
+  const [r1, r2, c1, c2] = span.kind === "rows" ? [Math.max(span.from, used.r1), Math.min(span.to, ur2), used.c1, uc2] : [used.r1, ur2, Math.max(span.from, used.c1), Math.min(span.to, uc2)];
+  if (r1 > r2 || c1 > c2) return null;
+  return parseRange(`${colName(c1)}${r1}:${colName(c2)}${r2}`);
+}
+
+const nonEmpty = (g: Grid) => g.flat().filter((v) => v !== null && v !== "").length;
+
+export async function deleteSpan({ file, sheet, span: raw, kind, expected, send = false }: { file: string; sheet: string; span: string; kind: "rows" | "columns"; expected?: string; send?: boolean }) {
+  const span = parseSpan(raw, kind);
+  const wbx = await open(file);
+  const used = await usedRange(wbx, sheet);
+  const block = spanBlock(span, used);
+  const [grid] = block ? await readValues(wbx, sheet, [block]) : [[] as Grid];
+  const contentHash = gridHash(grid);
+  const sample = grid.slice(0, 5).map((r) => preview(r.join(" | "), 120));
+  const info = { sheet, delete: `${kind} ${span.address}`, count: span.to - span.from + 1, nonEmptyCells: nonEmpty(grid), sample, contentHash };
+  if (!send) return { dryRun: true, ...info, note: `${DRY_NOTE} Pass expected: "${contentHash}" with send=true so a change made in between is caught.` };
+  if (expected !== contentHash) return { dryRun: false, written: false, ...info, note: "Conflict: pass `expected` equal to the dry run's contentHash. The content differs (or expected is missing) — nothing deleted." };
+  // Verify: whatever sat right after the span now sits at its first row/column.
+  const nextSpan = parseSpan(kind === "rows" ? `${span.to + 1}` : colName(span.to + 1), kind);
+  const nextBlock = spanBlock(nextSpan, used);
+  const [nextBefore] = nextBlock ? await readValues(wbx, sheet, [nextBlock]) : [null];
+  await wbx.call("POST", `${wbx.rangeUrl(sheet, span.address)}/delete`, { shift: kind === "rows" ? "Up" : "Left" });
+  let status = "deleted";
+  if (nextBlock && nextBefore) {
+    const movedBlock =
+      kind === "rows"
+        ? parseRange(`${colName(nextBlock.c1)}${span.from}:${colName(nextBlock.c1 + nextBlock.cols - 1)}${span.from}`)
+        : parseRange(`${colName(span.from)}${nextBlock.r1}:${colName(span.from)}${nextBlock.r1 + nextBlock.rows - 1}`);
+    const [now] = await readValues(wbx, sheet, [movedBlock]);
+    status = gridHash(now) === gridHash(nextBefore) ? "deleted-verified" : "mismatch";
+  }
+  return { dryRun: false, ...info, status };
+}
+
+export async function insertColumns({ file, sheet, column, count = 1, send = false }: { file: string; sheet: string; column: string; count?: number; send?: boolean }) {
+  const c = parseSpan(column, "columns").from;
+  const n = Number(count);
+  if (!Number.isInteger(n) || n < 1 || n > 1000) throw new Error("count must be 1..1000");
+  const wbx = await open(file);
+  const used = await usedRange(wbx, sheet);
+  const block = spanBlock(parseSpan(colName(c), "columns"), used);
+  const [cur] = block ? await readValues(wbx, sheet, [block]) : [null];
+  const plan = { sheet, insertAt: colName(c), count: n, shiftsRight: { column: colName(c), nonEmptyCells: cur ? nonEmpty(cur) : 0, to: colName(c + n) } };
+  if (!send) return { dryRun: true, ...plan, note: DRY_NOTE };
+  await wbx.call("POST", `${wbx.rangeUrl(sheet, `${colName(c)}:${colName(c + n - 1)}`)}/insert`, { shift: "Right" });
+  let ok = true;
+  if (block && cur) {
+    const [moved, blank] = await readValues(wbx, sheet, [
+      parseRange(`${colName(c + n)}${block.r1}:${colName(c + n)}${block.r1 + block.rows - 1}`),
+      parseRange(`${colName(c)}${block.r1}:${colName(c + n - 1)}${block.r1 + block.rows - 1}`),
+    ]);
+    ok = gridHash(moved) === gridHash(cur) && nonEmpty(blank) === 0;
+  }
+  return { dryRun: false, ...plan, status: ok ? "inserted-verified" : "mismatch" };
+}
+
+export async function clearRange({ file, sheet, ranges, applyTo = "Contents", expected, send = false }: { file: string; sheet: string; ranges: string[]; applyTo?: string; expected?: string[]; send?: boolean }) {
+  if (!Array.isArray(ranges) || !ranges.length) throw new Error("ranges must be a non-empty array of contiguous ranges");
+  if (!["Contents", "Formats", "All"].includes(applyTo)) throw new Error("applyTo must be Contents, Formats or All");
+  const rgs = ranges.map(parseRange);
+  const wbx = await open(file);
+  const grids = await readValues(wbx, sheet, rgs);
+  const blocks = rgs.map((r, k) => ({ range: r.address, nonEmptyCells: nonEmpty(grids[k]), sample: grids[k].slice(0, 3).map((row) => preview(row.join(" | "), 100)), contentHash: gridHash(grids[k]) }));
+  const guarded = applyTo !== "Formats";
+  if (!send) return { dryRun: true, sheet, applyTo, blocks, note: guarded ? `${DRY_NOTE} Pass expected (the contentHash of each block, same order) with send=true.` : DRY_NOTE };
+  if (guarded && blocks.some((b, k) => b.nonEmptyCells && expected?.[k] !== b.contentHash))
+    return { dryRun: false, written: false, sheet, applyTo, blocks, note: "Conflict: `expected` must list each block's contentHash from the dry run. Something differs — nothing cleared." };
+  const res = await wbx.batch(rgs.map((r) => ({ method: "POST", url: `${wbx.rangeUrl(sheet, r.address)}/clear`, body: { applyTo } })));
+  const after = guarded ? await readValues(wbx, sheet, rgs) : [];
+  return {
+    dryRun: false,
+    sheet,
+    applyTo,
+    blocks: blocks.map((b, k) => ({
+      range: b.range,
+      status: res[k].status >= 400 ? `error ${res[k].status}` : guarded ? (nonEmpty(after[k]) === 0 ? "cleared-verified" : "mismatch") : "cleared",
+    })),
+  };
+}
+
+// ---------- sheet visibility / delete ----------
+
+export async function setSheetVisibility({ file, sheet, visible, send = false }: { file: string; sheet: string; visible: boolean; send?: boolean }) {
+  const wbx = await open(file);
+  const ws: { value: Array<{ name: string; visibility: string }> } = await wbx.call("GET", `${wbx.base}/worksheets?$select=name,visibility`);
+  const s = ws.value.find((w) => w.name === sheet);
+  if (!s) throw new Error(`No sheet named "${sheet}" — sheets: ${ws.value.map((w) => w.name).join(", ")}`);
+  const to = visible ? "Visible" : "Hidden";
+  if (!visible && ws.value.filter((w) => w.visibility === "Visible" && w.name !== sheet).length === 0) throw new Error("Excel needs at least one visible sheet");
+  if (!send) return { dryRun: true, sheet, from: s.visibility, to, note: DRY_NOTE };
+  const r = await wbx.call("PATCH", wbx.sheetUrl(sheet), { visibility: to });
+  return { dryRun: false, sheet, from: s.visibility, to, status: r?.visibility === to ? "applied-verified" : "mismatch" };
+}
+
+export async function deleteSheet({ file, sheet, confirmName, send = false }: { file: string; sheet: string; confirmName?: string; send?: boolean }) {
+  const wbx = await open(file);
+  const before = await sheetNames(wbx);
+  if (!before.includes(sheet)) throw new Error(`No sheet named "${sheet}" — sheets: ${before.join(", ")}`);
+  if (before.length === 1) throw new Error("A workbook needs at least one sheet");
+  const used = await usedRange(wbx, sheet);
+  const [grid] = used ? await readValues(wbx, sheet, [used]) : [[] as Grid];
+  const info = { sheet, usedRange: used?.address ?? null, nonEmptyCells: nonEmpty(grid), sample: grid.slice(0, 3).map((r) => preview(r.join(" | "), 100)) };
+  if (!send) return { dryRun: true, ...info, note: `${DRY_NOTE} Deleting needs confirmName equal to the sheet name. Formulas that refer to it will show #REF!.` };
+  if (confirmName !== sheet) return { dryRun: false, written: false, ...info, note: `confirmName must be exactly "${sheet}" — nothing deleted.` };
+  await wbx.call("DELETE", wbx.sheetUrl(sheet));
+  const after = await sheetNames(wbx);
+  return { dryRun: false, ...info, status: after.includes(sheet) ? "still-present" : "deleted-verified", sheets: after };
 }

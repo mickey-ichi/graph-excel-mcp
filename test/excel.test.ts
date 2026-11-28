@@ -81,3 +81,94 @@ test("formatPatch validates and splits font / format / numberFormat", async () =
   assert.throws(() => formatPatch({ fontColor: "red" }), /fontColor/);
   assert.throws(() => formatPatch({ fontSize: 0 }), /fontSize/);
 });
+
+test("parseSpan reads whole columns and rows", async () => {
+  const { parseSpan } = await import("../src/excel.ts");
+  assert.deepEqual(parseSpan("b", "columns"), { kind: "columns", address: "B:B", from: 2, to: 2 });
+  assert.deepEqual(parseSpan("$C:$E", "columns"), { kind: "columns", address: "C:E", from: 3, to: 5 });
+  assert.deepEqual(parseSpan("1:18", "rows"), { kind: "rows", address: "1:18", from: 1, to: 18 });
+  assert.throws(() => parseSpan("E:C", "columns"));
+  assert.throws(() => parseSpan("B2", "columns"));
+  assert.throws(() => parseSpan("0", "rows"));
+});
+
+test("charsToPt matches Excel's default width (8.43 chars = 48pt) and round-trips", async () => {
+  const { charsToPt, ptToChars } = await import("../src/excel.ts");
+  assert.ok(Math.abs(charsToPt(8.43) - 48) < 0.02);
+  assert.equal(charsToPt(6), 35.25);
+  assert.equal(ptToChars(charsToPt(24)), 24);
+  assert.equal(ptToChars(0), 0);
+});
+
+test("layoutPlan validates and converts widths", async () => {
+  const { layoutPlan } = await import("../src/excel.ts");
+  const p = layoutPlan([{ columns: "B", width: 6 }, { columns: "C:D", autofit: true }], [{ rows: "1:18", autofit: true }, { rows: "1", height: 30 }]);
+  assert.equal(p.cols[0].widthPt, 35.25);
+  assert.equal(p.cols[1].autofit, true);
+  assert.equal(p.rows[1].height, 30);
+  assert.throws(() => layoutPlan([], []), /Nothing to change/);
+  assert.throws(() => layoutPlan([{ columns: "B", width: 6, widthPt: 40 }]), /not both/);
+  assert.throws(() => layoutPlan([{ columns: "B", width: 6, autofit: true }]), /not both/);
+  assert.throws(() => layoutPlan([{ columns: "B" }]), /pass width/);
+  assert.throws(() => layoutPlan([], [{ rows: "2", height: 500 }]), /0\.\.409/);
+});
+
+test("mergeGroups: a value starts a group, equal values and blanks extend it", async () => {
+  const { mergeGroups } = await import("../src/excel.ts");
+  assert.deepEqual(mergeGroups(["Env", "", "", "Tool", "", "Misc"]), [[0, 2], [3, 4]]);
+  assert.deepEqual(mergeGroups(["A", "A", "B", "B", "B"]), [[0, 1], [2, 4]]);
+  assert.deepEqual(mergeGroups(["", "", "A", null, "B"]), [[2, 3]]);
+  assert.deepEqual(mergeGroups(["A", "B", "C"]), []);
+  assert.deepEqual(mergeGroups([]), []);
+});
+
+test("mergeLoss lists cells a merge would drop, ignoring equal copies", async () => {
+  const { mergeLoss } = await import("../src/excel.ts");
+  assert.deepEqual(mergeLoss(parseRange("B3:B5"), [["Env"], [""], ["Env"]]), []);
+  assert.deepEqual(mergeLoss(parseRange("B3:B5"), [["Env"], ["DB"], [null]]).map((x) => x.address), ["B4"]);
+  assert.deepEqual(mergeLoss(parseRange("A1:C2"), [["a", "", "x"], ["b", "", ""]], true).map((x) => x.address), ["C1"]);
+  assert.deepEqual(mergeLoss(parseRange("A1:C2"), [["a", "", ""], ["b", "", ""]]).map((x) => x.address), ["A2"]);
+});
+
+test("borderPlan defaults to outline + inside lines and validates", async () => {
+  const { borderPlan } = await import("../src/excel.ts");
+  const p = borderPlan({});
+  assert.deepEqual(p.sides, ["EdgeTop", "EdgeBottom", "EdgeLeft", "EdgeRight", "InsideVertical", "InsideHorizontal"]);
+  assert.deepEqual(p.patch, { style: "Continuous", weight: "Thin", color: "#000000" });
+  assert.deepEqual(borderPlan({ sides: ["EdgeBottom"], style: "None" }).patch, { style: "None" });
+  assert.throws(() => borderPlan({ sides: ["Top"] }), /Unknown sides/);
+  assert.throws(() => borderPlan({ weight: "Bold" }), /weight/);
+  assert.throws(() => borderPlan({ color: "black" }), /color/);
+});
+
+test("formatPatch accepts verticalAlignment", async () => {
+  const { formatPatch } = await import("../src/excel.ts");
+  assert.deepEqual(formatPatch({ verticalAlignment: "Center" }).format, { verticalAlignment: "Center" });
+  assert.throws(() => formatPatch({ verticalAlignment: "Middle" as any }), /verticalAlignment/);
+});
+
+test("configText prints Codex setup, env only when GRAPH_EXCEL_HOME is set", async () => {
+  const { configText } = await import("../src/setup.ts");
+  const plain = configText(undefined);
+  assert.match(plain, /codex mcp add graph-excel -- npx -y graph-excel-mcp/);
+  assert.match(plain, /\[mcp_servers\.graph-excel\]/);
+  assert.doesNotMatch(plain, /GRAPH_EXCEL_HOME/);
+  assert.match(configText("/x/ge"), /env = \{ GRAPH_EXCEL_HOME = "\/x\/ge" \}/);
+});
+
+test("installSkill copies into ~/.agents/skills and existing agent homes, never over a different skill", async () => {
+  const { installSkill } = await import("../src/setup.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ge-home-"));
+  fs.mkdirSync(path.join(home, ".claude"));
+  const first = installSkill({ userHome: home });
+  assert.deepEqual(first.map((l) => l.slice(0, 1)), ["+", "+"]); // .agents + .claude; no .codex home
+  assert.ok(fs.existsSync(path.join(home, ".agents/skills/graph-excel/SKILL.md")));
+  assert.deepEqual(installSkill({ userHome: home }).map((l) => l.slice(0, 1)), ["=", "="]);
+  fs.writeFileSync(path.join(home, ".claude/skills/graph-excel/SKILL.md"), "someone else's");
+  assert.equal(installSkill({ userHome: home })[1].slice(0, 1), "!");
+  assert.equal(installSkill({ userHome: home, force: true })[1].slice(0, 1), "+");
+  fs.rmSync(home, { recursive: true, force: true });
+});

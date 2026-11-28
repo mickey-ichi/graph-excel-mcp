@@ -20,6 +20,15 @@ claude mcp add --scope user graph-excel -- npx -y graph-excel-mcp
 { "mcpServers": { "graph-excel": { "command": "npx", "args": ["-y", "graph-excel-mcp"] } } }
 ```
 
+**Codex:**
+
+```bash
+codex mcp add graph-excel -- npx -y graph-excel-mcp
+npx -y graph-excel-mcp setup   # installs the graph-excel skill for Codex, Cursor and Claude Code
+```
+
+See [docs/codex.md](docs/codex.md). `npx graph-excel-mcp config` prints the setup for every client.
+
 **Claude Desktop extension:** download `graph-excel-mcp-<version>.mcpb` from the [latest release](https://github.com/mickey-ichi/graph-excel-mcp/releases/latest) and open it. One install covers both Chat and Cowork in Claude Desktop.
 
 **Claude plugin (Cowork, Claude Code):** install the `plugin/` folder of this repo. It contains the server and a `graph-excel` skill.
@@ -49,9 +58,24 @@ Instead of pasting the SharePoint URL every time, you can add aliases to `~/.gra
 | `rename_sheet` | Renames a sheet |
 | `insert_rows` | Inserts empty rows above a row and verifies the shifted row moved intact |
 | `append_rows` | Appends rows below the last used row; the target cells must still be empty |
-| `set_format` | Bold, italic, font color and size, wrap, alignment and number format for one or more ranges |
+| `set_format` | Bold, italic, font color and size, wrap, horizontal and vertical alignment, and number format for one or more ranges |
+| `set_layout` | Column widths (in characters, like Excel), row heights, autofit, hiding rows or columns |
+| `merge_cells` | Merges or unmerges ranges, or merges each group of a category column (`groupBy`); refuses a merge that would drop data |
+| `set_borders` | Draws or clears borders: outline, inside lines, style, weight and color |
+| `insert_columns` | Inserts empty columns and verifies the shifted column moved intact |
+| `delete_rows` / `delete_columns` | Deletes rows or columns; needs the `contentHash` from the dry run, so nothing changed in between is lost |
+| `clear_range` | Clears contents, formats or both without shifting cells (contents need the dry run's `contentHash`) |
+| `set_sheet_visibility` | Hides or shows a sheet |
+| `delete_sheet` | Deletes a sheet; needs `confirmName` equal to the sheet name |
 
-Every tool that changes the workbook is a dry run until `send: true`. Nothing deletes sheets, rows or cells.
+Every tool that changes the workbook is a dry run until `send: true`. Deleting needs one more proof on top of that: the
+`contentHash` the dry run returned (or the sheet name), so the agent deletes only what the user saw.
+
+## Not possible through Microsoft Graph
+
+Graph's workbook API has no endpoint for data validation (dropdowns), conditional formatting, freeze panes, sheet
+autofilter, copying a sheet, or reading which cells are merged (checked on v1.0 and beta, 2026-11). Those need Excel
+itself (desktop, web, or an Office add-in).
 
 ## Notes
 
@@ -77,6 +101,7 @@ Layout:
 | `src/graph.ts` | Auth and the Graph client |
 | `src/excel.ts` | Workbook operations |
 | `src/mcp.ts` | Tools and the JSON-RPC server |
+| `src/setup.ts` | `config` snippets and `setup` (skill install) |
 | `src/cli.ts` | Entry point |
 
 ## Release

@@ -136,7 +136,7 @@ export const TOOLS = [
     {
         name: "set_format",
         description: "Format one or more contiguous ranges: bold, italic, fontColor (#RRGGBB), fontSize, wrapText, horizontalAlignment " +
-            '(General/Left/Center/Right/Justify), numberFormat (e.g. "yyyy-mm-dd", "0.00", "@" for text). Font changes are read back and verified. ' +
+            '(General/Left/Center/Right/Justify), verticalAlignment (Top/Center/Bottom/Justify/Distributed), numberFormat (e.g. "yyyy-mm-dd", "0.00", "@" for text). Font changes are read back and verified. ' +
             "Fill colors: use set_fill.",
         inputSchema: obj({
             file: FILE,
@@ -148,17 +148,112 @@ export const TOOLS = [
             fontSize: { type: "number" },
             wrapText: { type: "boolean" },
             horizontalAlignment: { type: "string", enum: ["General", "Left", "Center", "Right", "Justify"] },
+            verticalAlignment: { type: "string", enum: ["Top", "Center", "Bottom", "Justify", "Distributed"] },
             numberFormat: { type: "string" },
             send: SEND,
         }, ["file", "sheet", "ranges"]),
         annotations: write,
         call: (a) => excel.setFormat(a),
     },
+    {
+        name: "set_layout",
+        description: "Column widths, row heights, autofit and hiding. columns: [{columns: \"B\" or \"C:E\", width (characters, as in Excel's " +
+            "Column Width dialog) | widthPt | autofit | hidden}]. rows: [{rows: \"5\" or \"1:18\", height (points) | autofit | hidden}]. " +
+            "Applied in order: widths/hidden, heights, then autofit (row autofit depends on column widths and wrapText — set wrap with set_format first). " +
+            "Excel does not autofit rows for merged cells. Widths, heights and hidden are read back and verified.",
+        inputSchema: obj({
+            file: FILE,
+            sheet: SHEET,
+            columns: {
+                type: "array",
+                items: obj({ columns: { type: "string" }, width: { type: "number", minimum: 0 }, widthPt: { type: "number", minimum: 0 }, autofit: { type: "boolean" }, hidden: { type: "boolean" } }, ["columns"]),
+            },
+            rows: { type: "array", items: obj({ rows: { type: "string" }, height: { type: "number", minimum: 0 }, autofit: { type: "boolean" }, hidden: { type: "boolean" } }, ["rows"]) },
+            send: SEND,
+        }, ["file", "sheet"]),
+        annotations: write,
+        call: (a) => excel.setLayout(a),
+    },
+    {
+        name: "merge_cells",
+        description: "Merge or unmerge cells. Either `ranges` (each merged into one cell; across=true merges each row separately) or `groupBy`: one " +
+            "column (B3:B18) or row range split into groups — a value starts a group, equal values and blanks below extend it — and every group " +
+            "longer than one cell is merged (e.g. a category column). Refuses when a merge would drop data (Excel keeps only the top-left value; " +
+            "equal copies are fine). Graph can't read merges back: the result reports the request status and that the kept value is intact.",
+        inputSchema: obj({ file: FILE, sheet: SHEET, ranges: { type: "array", items: { type: "string" } }, groupBy: { type: "string" }, across: { type: "boolean" }, unmerge: { type: "boolean" }, send: SEND }, ["file", "sheet"]),
+        annotations: write,
+        call: (a) => excel.mergeCells(a),
+    },
+    {
+        name: "set_borders",
+        description: "Draw or clear borders on one or more ranges. sides default to the outline plus inside lines (EdgeTop, EdgeBottom, EdgeLeft, " +
+            "EdgeRight, InsideVertical, InsideHorizontal; DiagonalDown/DiagonalUp also allowed). style Continuous (default), Dash, DashDot, " +
+            "DashDotDot, Dot, Double, SlantDashDot or None to clear; weight Hairline, Thin (default), Medium, Thick; color #RRGGBB (default #000000). Read back and verified.",
+        inputSchema: obj({
+            file: FILE,
+            sheet: SHEET,
+            ranges: { type: "array", items: { type: "string" } },
+            sides: { type: "array", items: { type: "string", enum: [...excel.BORDER_SIDES] } },
+            style: { type: "string", enum: ["Continuous", "Dash", "DashDot", "DashDotDot", "Dot", "Double", "SlantDashDot", "None"] },
+            weight: { type: "string", enum: ["Hairline", "Thin", "Medium", "Thick"] },
+            color: { type: "string" },
+            send: SEND,
+        }, ["file", "sheet", "ranges"]),
+        annotations: write,
+        call: (a) => excel.setBorders(a),
+    },
+    {
+        name: "insert_columns",
+        description: "Insert `count` empty columns left of `column`; everything from `column` rightwards shifts right. Verified: the shifted column is intact and the new columns are empty.",
+        inputSchema: obj({ file: FILE, sheet: SHEET, column: { type: "string" }, count: { type: "integer", minimum: 1, maximum: 1000 }, send: SEND }, ["file", "sheet", "column"]),
+        annotations: additive,
+        call: (a) => excel.insertColumns(a),
+    },
+    {
+        name: "delete_rows",
+        description: "Delete whole rows (\"7\" or \"7:9\"); rows below shift up. The dry run shows what holds data there and a contentHash; " +
+            "deleting needs send=true AND expected = that contentHash, so a change made in between is caught. Verified: the next row moved up intact.",
+        inputSchema: obj({ file: FILE, sheet: SHEET, rows: { type: "string" }, expected: { type: "string" }, send: SEND }, ["file", "sheet", "rows"]),
+        annotations: write,
+        call: ({ rows, ...a }) => excel.deleteSpan({ ...a, span: rows, kind: "rows" }),
+    },
+    {
+        name: "delete_columns",
+        description: "Delete whole columns (\"C\" or \"C:E\"); columns to the right shift left. The dry run shows what holds data there and a contentHash; " +
+            "deleting needs send=true AND expected = that contentHash. Verified: the next column moved left intact.",
+        inputSchema: obj({ file: FILE, sheet: SHEET, columns: { type: "string" }, expected: { type: "string" }, send: SEND }, ["file", "sheet", "columns"]),
+        annotations: write,
+        call: ({ columns, ...a }) => excel.deleteSpan({ ...a, span: columns, kind: "columns" }),
+    },
+    {
+        name: "clear_range",
+        description: "Clear one or more ranges without shifting cells. applyTo Contents (default: values and formulas), Formats, or All. When clearing " +
+            "contents, the dry run returns a contentHash per block; pass them as `expected` (same order) with send=true. Verified: the cells are empty.",
+        inputSchema: obj({ file: FILE, sheet: SHEET, ranges: { type: "array", items: { type: "string" } }, applyTo: { type: "string", enum: ["Contents", "Formats", "All"] }, expected: { type: "array", items: { type: "string" } }, send: SEND }, ["file", "sheet", "ranges"]),
+        annotations: write,
+        call: (a) => excel.clearRange(a),
+    },
+    {
+        name: "set_sheet_visibility",
+        description: "Hide (visible=false) or show (visible=true) a worksheet. At least one sheet must stay visible.",
+        inputSchema: obj({ file: FILE, sheet: SHEET, visible: { type: "boolean" }, send: SEND }, ["file", "sheet", "visible"]),
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+        call: (a) => excel.setSheetVisibility(a),
+    },
+    {
+        name: "delete_sheet",
+        description: "Delete a worksheet. The dry run shows how much data it holds; deleting needs send=true AND confirmName equal to the sheet name. " +
+            "Formulas elsewhere that refer to it turn into #REF!. The last sheet can't be deleted. Only when the user asked to delete that exact sheet.",
+        inputSchema: obj({ file: FILE, sheet: SHEET, confirmName: { type: "string" }, send: SEND }, ["file", "sheet"]),
+        annotations: write,
+        call: (a) => excel.deleteSheet(a),
+    },
 ];
 const INSTRUCTIONS = [
     "graph-excel: read and edit Excel workbooks on SharePoint through Microsoft Graph — no browser needed.",
     "Rules:",
-    "- Writes (write_values, append_update, set_fill, set_format, append_rows, insert_rows, add_sheet, rename_sheet) are dry runs; call again with send=true only after the user approved, unless a standing rule from the user allows writing directly.",
+    "- Every tool that changes the workbook is a dry run; call it again with send=true only after the user approved, unless a standing rule from the user allows writing directly.",
+    "- Deleting (delete_rows, delete_columns, delete_sheet, clear_range) only when the user asked to delete that exact content: show the dry run, get a clear yes, then send with the expected/confirmName it asks for. Never send=true on your own initiative.",
     "- Use find to locate a cell (e.g. a test case ID) instead of reading whole sheets.",
     "- Read first, then pass the hashes from read_range as `expected` so nobody else's edit gets overwritten. Report conflicts instead of forcing.",
     "- Report each block's final status (written-verified / written-mismatch / conflict) faithfully.",

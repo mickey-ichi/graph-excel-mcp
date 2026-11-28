@@ -1,6 +1,6 @@
 {
   "name": "graph-excel-mcp",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "MCP server for reading and editing Excel workbooks on SharePoint/OneDrive via Microsoft Graph: base-checked writes, read-back verification, fills. Zero dependencies.",
   "mcpName": "io.github.mickey-ichi/graph-excel-mcp",
   "license": "MIT",
@@ -24,7 +24,9 @@
     "sharepoint",
     "onedrive",
     "microsoft-graph",
-    "claude"
+    "claude",
+    "codex",
+    "cursor"
   ],
   "type": "module",
   "bin": {
@@ -37,6 +39,7 @@
   },
   "files": [
     "dist",
+    "skills",
     "workbooks.example.json",
     "README.md",
     "LICENSE"
