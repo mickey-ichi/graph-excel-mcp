@@ -2,7 +2,22 @@
 
 [English](codex.md)
 
-## Cài đặt
+## Cài dạng plugin (nên dùng)
+
+```bash
+codex plugin marketplace add mickey-ichi/graph-excel-mcp
+codex plugin add graph-excel@graph-excel
+```
+
+Plugin có sẵn server (không cần `npx` lúc khởi động), skill `graph-excel` và `tool_timeout_sec = 120`. Sau khi thêm
+marketplace, bạn cũng có thể cài từ danh sách plugin trong app Codex. Cập nhật bằng
+`codex plugin marketplace upgrade graph-excel` rồi chạy lại `codex plugin add graph-excel@graph-excel`.
+
+Plugin chuyển các biến `GRAPH_EXCEL_HOME`, `GRAPH_EXCEL_BRIDGE`, `GRAPH_EXCEL_BRIDGE_PORT`, `GRAPH_EXCEL_BRIDGE_ORIGIN`
+từ môi trường lúc mở Codex. Muốn dùng [Excel add-in](excel-addin.vi.md), mở Codex khi đã có `GRAPH_EXCEL_BRIDGE=1`
+(ví dụ thêm `export GRAPH_EXCEL_BRIDGE=1` vào shell profile).
+
+## Cài dạng MCP server
 
 ```bash
 codex mcp add graph-excel -- npx -y graph-excel-mcp

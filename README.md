@@ -38,18 +38,22 @@ claude mcp add --scope user graph-excel -- npx -y graph-excel-mcp
 { "mcpServers": { "graph-excel": { "command": "npx", "args": ["-y", "graph-excel-mcp"] } } }
 ```
 
-**Codex:**
+**Codex plugin** (server + skill):
 
 ```bash
-codex mcp add graph-excel -- npx -y graph-excel-mcp
-npx -y graph-excel-mcp setup   # installs the graph-excel skill for Codex, Cursor and Claude Code
+codex plugin marketplace add mickey-ichi/graph-excel-mcp
+codex plugin add graph-excel@graph-excel
 ```
+
+Or as a plain MCP server: `codex mcp add graph-excel -- npx -y graph-excel-mcp`, plus `npx -y graph-excel-mcp setup` for
+the skill.
 
 See [docs/codex.md](docs/codex.md). `npx graph-excel-mcp config` prints the setup for every client.
 
 **Claude Desktop extension:** download `graph-excel-mcp-<version>.mcpb` from the [latest release](https://github.com/mickey-ichi/graph-excel-mcp/releases/latest) and open it. One install covers both Chat and Cowork in Claude Desktop.
 
 **Claude plugin (Cowork, Claude Code):** install the `plugin/` folder of this repo. It contains the server and a `graph-excel` skill.
+The same folder is the Codex plugin (`.codex-plugin/`).
 
 ## Sign in
 
@@ -89,11 +93,25 @@ Instead of pasting the SharePoint URL every time, you can add aliases to `~/.gra
 Every tool that changes the workbook is a dry run until `send: true`. Deleting needs one more proof on top of that: the
 `contentHash` the dry run returned (or the sheet name), so the agent deletes only what the user saw.
 
-## Not possible through Microsoft Graph
+## Excel add-in: dropdowns, conditional formats, freeze panes
 
 Graph's workbook API has no endpoint for data validation (dropdowns), conditional formatting, freeze panes, sheet
-autofilter, copying a sheet, or reading which cells are merged (checked on v1.0 and beta, 2026-11). Those need Excel
-itself (desktop, web, or an Office add-in).
+autofilter, copying a sheet, or reading which cells are merged (checked on v1.0 and beta, 2026-11). The optional
+**graph-excel bridge** Excel add-in does them inside the workbook you have open, so co-authors see the change live:
+
+| Tool | What it does |
+|---|---|
+| `bridge_status` | Whether the bridge is on, which workbooks have the add-in open, pairing code |
+| `get_validation` / `set_validation` | Dropdowns (list or `=range`), number, date, time, text length and custom rules; the dry run lists cells that don't fit |
+| `list_conditional_formats` / `set_conditional_format` | Cell value, contains text, formula, color scale, data bar, top/bottom, duplicates |
+| `set_view` | Freeze panes and sheet autofilter |
+| `copy_sheet` | Copies a sheet with its formats, validation and conditional formats |
+| `get_merged_areas` | Lists merged areas |
+
+Setup: set `GRAPH_EXCEL_BRIDGE=1` for the server, install the add-in (Microsoft 365 admin center → Integrated apps →
+link `https://mickey-ichi.github.io/graph-excel-mcp/manifest.xml`, or Upload My Add-in for yourself), then pair once with
+the code the agent shows. Full guide: [docs/excel-addin.md](docs/excel-addin.md) ([Tiếng Việt](docs/excel-addin.vi.md)).
+`npx graph-excel-mcp addin-manifest` prints the manifest's path and URL.
 
 ## Notes
 

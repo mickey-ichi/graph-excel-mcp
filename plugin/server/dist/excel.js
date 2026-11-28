@@ -963,3 +963,17 @@ export async function deleteSheet({ file, sheet, confirmName, send = false }) {
     const after = await sheetNames(wbx);
     return { dryRun: false, ...info, status: after.includes(sheet) ? "still-present" : "deleted-verified", sheets: after };
 }
+// ---------- helpers for the add-in tools ----------
+/** Name and web URL of a workbook (used to find the add-in task pane that has it open). */
+export async function workbookIdentity(file) {
+    const it = await item(file);
+    const full = await graph("GET", `/drives/${it.parentReference.driveId}/items/${it.id}?$select=name,webUrl`);
+    return { name: full.name, webUrl: full.webUrl };
+}
+/** Values of one range as a flat list of {address, value}. */
+export async function readCells(file, sheet, range) {
+    const rg = parseRange(range);
+    const wbx = await open(file);
+    const [grid] = await readValues(wbx, sheet, [rg]);
+    return grid.flatMap((row, i) => row.map((value, j) => ({ address: cellAddr(rg, i, j), value })));
+}

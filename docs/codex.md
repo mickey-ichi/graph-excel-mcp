@@ -2,7 +2,22 @@
 
 [Tiếng Việt](codex.vi.md)
 
-## Install
+## Install as a plugin (recommended)
+
+```bash
+codex plugin marketplace add mickey-ichi/graph-excel-mcp
+codex plugin add graph-excel@graph-excel
+```
+
+The plugin bundles the server (no `npx` at start-up), the `graph-excel` skill and `tool_timeout_sec = 120`. You can
+also install it from the plugin list in the Codex app after adding the marketplace. Update later with
+`codex plugin marketplace upgrade graph-excel`, then `codex plugin add graph-excel@graph-excel` again.
+
+The plugin passes `GRAPH_EXCEL_HOME`, `GRAPH_EXCEL_BRIDGE`, `GRAPH_EXCEL_BRIDGE_PORT` and `GRAPH_EXCEL_BRIDGE_ORIGIN`
+from the environment Codex starts in. To use the [Excel add-in](excel-addin.md), start Codex with
+`GRAPH_EXCEL_BRIDGE=1` set (for example `export GRAPH_EXCEL_BRIDGE=1` in your shell profile).
+
+## Install as an MCP server
 
 ```bash
 codex mcp add graph-excel -- npx -y graph-excel-mcp
@@ -63,4 +78,5 @@ Codex uses them depends on your approval mode. The dry-run step and the deletion
 | Tool call times out | Raise `tool_timeout_sec` in `config.toml` |
 | `codex mcp list` shows the server but Codex never calls it | Restart Codex. MCP servers are loaded when a session starts |
 | Signed in, but the server can't find the token | Set `GRAPH_EXCEL_HOME` in the server's `env` (see above) |
-| Dropdowns, conditional formatting, freeze panes | Not available in Microsoft Graph; do these in Excel |
+| Dropdowns, conditional formatting, freeze panes | Through the Excel add-in: set `GRAPH_EXCEL_BRIDGE=1` (`--env` in `codex mcp add`, or in your shell for the plugin), see [excel-addin.md](excel-addin.md) |
+| Plugin installed but no graph-excel tools | `codex mcp list` should show `graph-excel`; restart Codex. Don't also keep a `[mcp_servers.graph-excel]` entry from the MCP install |
