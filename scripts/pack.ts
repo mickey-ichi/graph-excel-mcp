@@ -97,6 +97,39 @@ fs.cpSync(path.join(ROOT, "skills"), path.join(PLUGIN, "skills"), { recursive: t
 fs.copyFileSync(path.join(ROOT, "README.md"), path.join(PLUGIN, "README.md"));
 fs.copyFileSync(ICON, path.join(PLUGIN, ".claude-plugin", "icon.png"));
 
+// Codex reads .codex-plugin/plugin.json before .claude-plugin/. It doesn't expand ${CLAUDE_PLUGIN_ROOT}, and a relative
+// cwd is resolved against the plugin root, so cwd "." + a relative path finds the bundled server (checked with
+// codex-cli 0.171: without cwd the server doesn't start). env_vars passes these variables through from the user's
+// environment; Codex passes almost nothing by default.
+fs.mkdirSync(path.join(PLUGIN, ".codex-plugin"), { recursive: true });
+fs.writeFileSync(
+  path.join(PLUGIN, ".codex-plugin", "plugin.json"),
+  json({
+    name: "graph-excel", version: pkg.version, description: DESCRIPTION, author: AUTHOR, homepage: REPO, repository: REPO,
+    license: pkg.license, keywords: KEYWORDS, skills: "./skills", mcpServers: "./.codex-mcp.json",
+  }),
+);
+fs.writeFileSync(
+  path.join(PLUGIN, ".codex-mcp.json"),
+  json({
+    mcpServers: {
+      "graph-excel": {
+        type: "stdio", command: "node", args: ["server/dist/cli.js"], cwd: ".", tool_timeout_sec: 120,
+        env_vars: ["GRAPH_EXCEL_HOME", "GRAPH_EXCEL_BRIDGE", "GRAPH_EXCEL_BRIDGE_PORT", "GRAPH_EXCEL_BRIDGE_ORIGIN"],
+      },
+    },
+  }),
+);
+// Marketplace for `codex plugin marketplace add mickey-ichi/graph-excel-mcp`.
+fs.mkdirSync(path.join(ROOT, ".agents", "plugins"), { recursive: true });
+fs.writeFileSync(
+  path.join(ROOT, ".agents", "plugins", "marketplace.json"),
+  json({
+    name: "graph-excel",
+    plugins: [{ name: "graph-excel", source: { source: "local", path: "./plugin" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Productivity" }],
+  }),
+);
+
 // ---------- Official MCP Registry ----------
 // Published by publish.yml after npm; the registry checks the npm package's mcpName.
 fs.writeFileSync(

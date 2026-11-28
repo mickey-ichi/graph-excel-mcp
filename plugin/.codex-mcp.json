@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "graph-excel": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "server/dist/cli.js"
+      ],
+      "cwd": ".",
+      "tool_timeout_sec": 120,
+      "env_vars": [
+        "GRAPH_EXCEL_HOME",
+        "GRAPH_EXCEL_BRIDGE",
+        "GRAPH_EXCEL_BRIDGE_PORT",
+        "GRAPH_EXCEL_BRIDGE_ORIGIN"
+      ]
+    }
+  }
+}
