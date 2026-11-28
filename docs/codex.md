@@ -63,4 +63,4 @@ Codex uses them depends on your approval mode. The dry-run step and the deletion
 | Tool call times out | Raise `tool_timeout_sec` in `config.toml` |
 | `codex mcp list` shows the server but Codex never calls it | Restart Codex. MCP servers are loaded when a session starts |
 | Signed in, but the server can't find the token | Set `GRAPH_EXCEL_HOME` in the server's `env` (see above) |
-| Dropdowns, conditional formatting, freeze panes | Not available in Microsoft Graph; do these in Excel |
+| Dropdowns, conditional formatting, freeze panes | Through the Excel add-in: set `GRAPH_EXCEL_BRIDGE=1` (`--env` in `codex mcp add`), see [excel-addin.md](excel-addin.md) |

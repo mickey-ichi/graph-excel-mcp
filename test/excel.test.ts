@@ -172,3 +172,11 @@ test("installSkill copies into ~/.agents/skills and existing agent homes, never 
   assert.equal(installSkill({ userHome: home, force: true })[1].slice(0, 1), "+");
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test("addinManifestText points at the packaged manifest and the public URL", async () => {
+  const { addinManifestText, ADDIN_MANIFEST_URL } = await import("../src/setup.ts");
+  const text = addinManifestText();
+  assert.match(text, /addin[\/\\]manifest\.xml/);
+  assert.ok(text.includes(ADDIN_MANIFEST_URL));
+  assert.match(text, /Integrated apps/);
+});

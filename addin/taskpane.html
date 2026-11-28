@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>graph-excel bridge</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <style>
+    :root { --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --ok: #1a7f37; --bad: #cf222e; --accent: #0d9488; --bg: #fff; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --ok: #3fb950; --bad: #f85149; --bg: #0d1117; } }
+    body { font: 13px/1.45 -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0; padding: 12px; }
+    h1 { font-size: 15px; margin: 0 0 8px; display: flex; align-items: center; gap: 6px; }
+    h1 img { width: 20px; height: 20px; }
+    .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+    .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+    .muted { color: var(--muted); }
+    input { font: inherit; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; width: 7em; letter-spacing: 2px; background: var(--bg); color: var(--fg); }
+    button { font: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    #pairBox { display: none; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; }
+    #log { list-style: none; padding: 0; margin: 8px 0 0; border-top: 1px solid var(--line); }
+    #log li { padding: 5px 0; border-bottom: 1px solid var(--line); word-break: break-word; }
+    #log .err { color: var(--bad); }
+    code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <h1><img src="assets/icon-32.png" alt="">graph-excel bridge</h1>
+  <div class="row"><span id="dot" class="dot"></span><span id="state">Starting…</span></div>
+  <div class="row muted" id="wb"></div>
+  <div id="pairBox">
+    <div>Ask your agent for the pairing code (it is shown when a bridge tool runs, or by <code>bridge_status</code>), then type it here.</div>
+    <div class="row"><input id="code" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000"><button class="primary" id="pairBtn">Pair</button></div>
+  </div>
+  <div class="row"><button id="pauseBtn">Pause</button><span class="muted">Only the operations below run here; nothing else.</span></div>
+  <ul id="log"></ul>
+  <p class="muted">Keep this pane open while your agent works on this workbook. The agent talks to it through
+    <code>127.0.0.1</code> on this computer only. <a href="https://github.com/mickey-ichi/graph-excel-mcp/blob/main/docs/excel-addin.md" target="_blank" rel="noopener">Help</a></p>
+  <script src="taskpane.js"></script>
+</body>
+</html>

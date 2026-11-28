@@ -1,0 +1,42 @@
+name: Excel add-in pages
+
+# Publishes addin/ (manifest, task pane, icons) to the gh-pages branch, which GitHub Pages serves at
+# https://mickey-ichi.github.io/graph-excel-mcp/. Every installed add-in loads the task pane from there, so a change
+# reaches users as soon as this runs. Only a new manifest Version needs re-deploying in the admin center.
+on:
+  push:
+    branches: [main]
+    paths: ["addin/**", ".github/workflows/addin-pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: addin-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the manifest and the task pane script
+        run: |
+          command -v xmllint >/dev/null || sudo apt-get install -y -qq libxml2-utils
+          xmllint --noout addin/manifest.xml
+          node --check addin/taskpane.js
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: pages
+      - name: Copy addin/ into gh-pages and push if it changed
+        run: |
+          cp -R addin/. pages/
+          cd pages
+          git add -A
+          if git diff --cached --quiet; then echo "gh-pages is up to date"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Publish addin/ from ${GITHUB_SHA::7}"
+          git push

@@ -11,6 +11,8 @@ const TOOL_NAMES = [
   "find", "add_sheet", "rename_sheet", "insert_rows", "append_rows", "set_format",
   "set_layout", "merge_cells", "set_borders", "insert_columns", "delete_rows", "delete_columns",
   "clear_range", "set_sheet_visibility", "delete_sheet",
+  "bridge_status", "get_validation", "set_validation", "list_conditional_formats", "set_conditional_format",
+  "set_view", "copy_sheet", "get_merged_areas",
 ];
 
 async function handshake(entry: string) {

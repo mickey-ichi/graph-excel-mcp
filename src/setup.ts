@@ -28,6 +28,29 @@ export function configText(home = process.env.GRAPH_EXCEL_HOME): string {
     json,
     "",
     "Skill for Codex / Cursor / Claude Code: graph-excel-mcp setup",
+    "",
+    "Excel add-in (dropdowns, conditional formats, freeze panes, copy sheet): add GRAPH_EXCEL_BRIDGE=1 to the server's env",
+    "  (claude mcp add ... -e GRAPH_EXCEL_BRIDGE=1, codex mcp add ... --env GRAPH_EXCEL_BRIDGE=1, or \"env\" in the JSON above),",
+    "  then install the add-in: graph-excel-mcp addin-manifest",
+  ].join("\n");
+}
+
+export const ADDIN_MANIFEST_URL = "https://mickey-ichi.github.io/graph-excel-mcp/manifest.xml";
+
+/** `graph-excel-mcp addin-manifest`: where the Excel add-in manifest is and the two ways to install it. */
+export function addinManifestText(root = ROOT): string {
+  const file = path.join(root, "addin", "manifest.xml");
+  return [
+    `Manifest file: ${fs.existsSync(file) ? file : "(not in this install)"}`,
+    `Manifest URL:  ${ADDIN_MANIFEST_URL}`,
+    "",
+    "Install for yourself: Excel > Home > Add-ins > Advanced... > Upload My Add-in > pick the manifest file.",
+    "Install for your organization (Microsoft 365 admin): admin center > Settings > Integrated apps > Upload custom apps >",
+    "  Office Add-in with an XML manifest > Provide link to manifest file > paste the URL above.",
+    "",
+    "Then set GRAPH_EXCEL_BRIDGE=1 for the graph-excel server, open the workbook, click graph-excel bridge on the Home tab,",
+    "and type the pairing code the agent shows (once per computer).",
+    "Guide: https://github.com/mickey-ichi/graph-excel-mcp/blob/main/docs/excel-addin.md",
   ].join("\n");
 }
 
