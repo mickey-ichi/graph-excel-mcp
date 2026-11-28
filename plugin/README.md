@@ -14,11 +14,14 @@
 
 [npm](https://www.npmjs.com/package/graph-excel-mcp) ·
 [Claude Desktop extension](https://github.com/mickey-ichi/graph-excel-mcp/releases/latest) ·
+[Codex plugin](docs/codex.md) ·
+[Excel add-in](docs/excel-addin.md) ·
 [Releases](https://github.com/mickey-ichi/graph-excel-mcp/releases)
 
 </div>
 
-MCP server for reading and editing Excel workbooks on SharePoint, OneDrive or Teams through Microsoft Graph, without a browser. It is written in TypeScript, has no runtime dependencies, and runs on Node 18 or later.
+MCP server for reading and editing Excel workbooks on SharePoint, OneDrive or Teams through Microsoft Graph, without a browser. It is written in TypeScript, has no runtime dependencies, and runs on Node 18 or later. It works with
+Claude Code, Claude Desktop (Chat and Cowork), Codex, Cursor and any other MCP client.
 
 It is built for workbooks that several people edit at once:
 
@@ -27,6 +30,15 @@ It is built for workbooks that several people edit at once:
 - After writing, it reads the cells back to confirm the change.
 
 ## Install
+
+| Client | Recommended | Includes the skill |
+|---|---|---|
+| Claude Code | `claude mcp add --scope user graph-excel -- npx -y graph-excel-mcp` | `npx -y graph-excel-mcp setup` |
+| Claude Desktop (Chat, Cowork) | `.mcpb` extension from the [latest release](https://github.com/mickey-ichi/graph-excel-mcp/releases/latest) | — |
+| Codex (CLI, app) | Codex plugin: `codex plugin marketplace add mickey-ichi/graph-excel-mcp`, then `codex plugin add graph-excel@graph-excel` | yes |
+| Cursor, other MCP hosts | the JSON below | `npx -y graph-excel-mcp setup` |
+
+`npx graph-excel-mcp config` prints the setup for every client. Details per client:
 
 **Claude Code / any MCP host (stdio):**
 
@@ -128,7 +140,7 @@ Development needs Node 22.18 or later, which runs the `.ts` sources directly.
 | `npm run typecheck` | Runs `tsc` in strict mode with no emit |
 | `npm test` | Runs offline tests: range parsing, update composition, and the MCP handshake on `src/` and `dist/` |
 | `npm run build` | Compiles `src/` to `dist/`, which is what npm, the `.mcpb` and the plugin run |
-| `npm run pack` | Builds, then writes `build/*.mcpb` (gitignored) and `plugin/` (committed) |
+| `npm run pack` | Builds, then writes `build/*.mcpb` (gitignored), `plugin/` (Claude and Codex plugin, committed) and `.agents/plugins/marketplace.json` (Codex marketplace) |
 
 Layout:
 
@@ -137,7 +149,9 @@ Layout:
 | `src/graph.ts` | Auth and the Graph client |
 | `src/excel.ts` | Workbook operations |
 | `src/mcp.ts` | Tools and the JSON-RPC server |
-| `src/setup.ts` | `config` snippets and `setup` (skill install) |
+| `src/setup.ts` | `config` snippets, `setup` (skill install) and `addin-manifest` |
+| `src/bridge.ts`, `src/addin.ts` | Local bridge to the Excel add-in and its tools |
+| `addin/` | Excel add-in: manifest and task pane, published to GitHub Pages by `addin-pages.yml` |
 | `src/cli.ts` | Entry point |
 
 ## Release
@@ -155,8 +169,9 @@ The `Publish` workflow runs the tests, publishes to npm through trusted publishi
 graph-excel-mcp has no server of its own and collects nothing. It signs in to Microsoft with a device code and keeps
 the refresh token only in `~/.graph-excel/token.json` (mode 600) on your computer. It talks to Microsoft only —
 `login.microsoftonline.com` to sign in and `graph.microsoft.com` to read and write the workbooks you point it at.
-Cell contents go to Claude only when you ask for them, and are then handled under your Claude plan's terms. No
-telemetry, no third-party services.
+Cell contents go to your AI agent (Claude, Codex, Cursor…) only when you ask for them, and are then handled under that
+provider's terms. The optional Excel add-in talks to the server only over `127.0.0.1` on your computer; its task pane
+files are served by GitHub Pages. No telemetry, no third-party services.
 
 ## Support
 
