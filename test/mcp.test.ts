@@ -9,6 +9,8 @@ const ROOT = path.join(import.meta.dirname, "..");
 const TOOL_NAMES = [
   "login_status", "resolve", "read_range", "write_values", "append_update", "set_fill",
   "find", "add_sheet", "rename_sheet", "insert_rows", "append_rows", "set_format",
+  "set_layout", "merge_cells", "set_borders", "insert_columns", "delete_rows", "delete_columns",
+  "clear_range", "set_sheet_visibility", "delete_sheet",
 ];
 
 async function handshake(entry: string) {
