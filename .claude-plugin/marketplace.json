@@ -1,0 +1,16 @@
+{
+  "name": "graph-excel",
+  "description": "Graph Excel: MCP server and skill for Excel workbooks on SharePoint, OneDrive and Teams.",
+  "owner": {
+    "name": "mickey-ichi",
+    "url": "https://github.com/mickey-ichi"
+  },
+  "plugins": [
+    {
+      "name": "graph-excel",
+      "source": "./plugin",
+      "description": "Read and edit Excel workbooks on SharePoint/Teams through Microsoft Graph, no browser: base-checked writes, read-back verification, 「-----update-----」 test-case updates with yellow fill.",
+      "category": "productivity"
+    }
+  ]
+}

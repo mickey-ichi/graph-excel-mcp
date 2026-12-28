@@ -33,14 +33,25 @@ It is built for workbooks that several people edit at once:
 
 | Client | Recommended | Includes the skill |
 |---|---|---|
-| Claude Code | `claude mcp add --scope user graph-excel -- npx -y graph-excel-mcp` | `npx -y graph-excel-mcp setup` |
+| Claude Code | Claude plugin: `claude plugin marketplace add mickey-ichi/graph-excel-mcp`, then `claude plugin install graph-excel@graph-excel` | yes |
 | Claude Desktop (Chat, Cowork) | `.mcpb` extension from the [latest release](https://github.com/mickey-ichi/graph-excel-mcp/releases/latest) | — |
 | Codex (CLI, app) | Codex plugin: `codex plugin marketplace add mickey-ichi/graph-excel-mcp`, then `codex plugin add graph-excel@graph-excel` | yes |
 | Cursor, other MCP hosts | the JSON below | `npx -y graph-excel-mcp setup` |
 
 `npx graph-excel-mcp config` prints the setup for every client. Details per client:
 
-**Claude Code / any MCP host (stdio):**
+**Claude Code plugin** (server + skill, needs Node 18 or later):
+
+```bash
+claude plugin marketplace add mickey-ichi/graph-excel-mcp
+claude plugin install graph-excel@graph-excel
+```
+
+Update later with `claude plugin marketplace update graph-excel`, then `claude plugin update graph-excel@graph-excel`.
+To have the plugin on every computer where you sign in, add the same repo as a marketplace at
+[claude.ai/customize/plugins](https://claude.ai/customize/plugins) and turn the plugin on there instead.
+
+**Claude Code / any MCP host (stdio), without the plugin:**
 
 ```bash
 claude mcp add --scope user graph-excel -- npx -y graph-excel-mcp
@@ -64,8 +75,7 @@ See [docs/codex.md](docs/codex.md). `npx graph-excel-mcp config` prints the setu
 
 **Claude Desktop extension:** download `graph-excel-mcp-<version>.mcpb` from the [latest release](https://github.com/mickey-ichi/graph-excel-mcp/releases/latest) and open it. One install covers both Chat and Cowork in Claude Desktop.
 
-**Claude plugin (Cowork, Claude Code):** install the `plugin/` folder of this repo. It contains the server and a `graph-excel` skill.
-The same folder is the Codex plugin (`.codex-plugin/`).
+Both plugins are the `plugin/` folder of this repo: the server and a `graph-excel` skill.
 
 ## Sign in
 
@@ -157,7 +167,7 @@ Development needs Node 22.18 or later, which runs the `.ts` sources directly.
 | `npm run typecheck` | Runs `tsc` in strict mode with no emit |
 | `npm test` | Runs offline tests: range parsing, update composition, and the MCP handshake on `src/` and `dist/` |
 | `npm run build` | Compiles `src/` to `dist/`, which is what npm, the `.mcpb` and the plugin run |
-| `npm run pack` | Builds, then writes `build/*.mcpb` (gitignored), `plugin/` (Claude and Codex plugin, committed) and `.agents/plugins/marketplace.json` (Codex marketplace) |
+| `npm run pack` | Builds, then writes `build/*.mcpb` (gitignored), `plugin/` (Claude and Codex plugin, committed), `.claude-plugin/marketplace.json` (Claude marketplace) and `.agents/plugins/marketplace.json` (Codex marketplace) |
 
 Layout:
 
